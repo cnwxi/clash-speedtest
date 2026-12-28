@@ -58,16 +58,59 @@ type guiModel struct {
 	repoFile   *widget.Entry
 	repoBranch *widget.Entry
 
-	status   *widget.Label
-	progress *widget.ProgressBarInfinite
-	log      *widget.Entry
-	table    *widget.Table
-	empty    *widget.Label
+	status     *widget.Label
+	progress   *widget.ProgressBarInfinite
+	log        *widget.Entry
+	table      *widget.Table
+	empty      *widget.Label
+	leftScroll *container.Scroll
+	logPanel   *fyne.Container
+	logToggle  *widget.Button
 
 	headers []string
 	rows    [][]string
 	cancel  context.CancelFunc
 	running bool
+}
+
+type tableFitLayout struct{ model *guiModel }
+
+const (
+	// The form content measures about 369 px wide. Leave a small margin for the
+	// scroll bar so the pane can still shrink on smaller displays without
+	// clipping fields or browse buttons.
+	settingsPaneMinWidth  = 384
+	settingsPaneMinHeight = 420
+)
+
+func (l tableFitLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	return fyne.NewSize(0, 0)
+}
+
+func (l tableFitLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	l.model.setTableColumnsForWidth(size.Width)
+	for _, object := range objects {
+		object.Move(fyne.NewPos(0, 0))
+		object.Resize(size)
+	}
+}
+
+// newEntry creates an input without Fyne's private horizontal scroller. A
+// single-line Entry otherwise owns every wheel event over it and blocks the
+// surrounding settings pane from scrolling. Keeping the text unwrapped also
+// works with Fyne's fast path that lays the text directly inside the input.
+func newEntry() *widget.Entry {
+	entry := widget.NewEntry()
+	entry.Wrapping = fyne.TextWrapOff
+	entry.Scroll = container.ScrollNone
+	return entry
+}
+
+func newPasswordEntry() *widget.Entry {
+	entry := widget.NewPasswordEntry()
+	entry.Wrapping = fyne.TextWrapOff
+	entry.Scroll = container.ScrollNone
+	return entry
 }
 
 func main() {
@@ -86,62 +129,62 @@ func main() {
 
 func newGUIModel(window fyne.Window) *guiModel {
 	model := &guiModel{window: window}
-	model.cliPath = widget.NewEntry()
+	model.cliPath = newEntry()
 	model.cliPath.SetPlaceHolder("选择或填写 clash-speedtest 可执行文件路径")
 	model.cliPath.SetText(findCLI())
-	model.config = widget.NewEntry()
+	model.config = newEntry()
 	model.config.SetPlaceHolder("本地 YAML 路径或 HTTP(S) 订阅地址")
-	model.output = widget.NewEntry()
+	model.output = newEntry()
 	model.output.SetPlaceHolder("可选，例如 ./speedtest-result.yaml")
 	model.mode = widget.NewSelect([]string{"download", "fast", "full"}, nil)
 	model.mode.SetSelected("download")
-	model.filter = widget.NewEntry()
+	model.filter = newEntry()
 	model.filter.SetPlaceHolder("节点名正则表达式，留空表示全部")
-	model.block = widget.NewEntry()
+	model.block = newEntry()
 	model.block.SetPlaceHolder("用 | 分隔要排除的关键词")
-	model.timeout = widget.NewEntry()
+	model.timeout = newEntry()
 	model.timeout.SetText("5s")
-	model.parallel = widget.NewEntry()
+	model.parallel = newEntry()
 	model.parallel.SetText("1")
-	model.concurrent = widget.NewEntry()
+	model.concurrent = newEntry()
 	model.concurrent.SetText("4")
-	model.download = widget.NewEntry()
+	model.download = newEntry()
 	model.download.SetText("50")
-	model.upload = widget.NewEntry()
+	model.upload = newEntry()
 	model.upload.SetText("20")
-	model.serverURL = widget.NewEntry()
+	model.serverURL = newEntry()
 	model.serverURL.SetPlaceHolder("留空使用 CLI 默认测速地址")
-	model.userAgent = widget.NewEntry()
+	model.userAgent = newEntry()
 	model.userAgent.SetPlaceHolder("留空使用 Mihomo 默认 User-Agent")
-	model.maxLatency = widget.NewEntry()
+	model.maxLatency = newEntry()
 	model.maxLatency.SetText("1s")
-	model.maxLoss = widget.NewEntry()
+	model.maxLoss = newEntry()
 	model.maxLoss.SetText("100")
-	model.minDown = widget.NewEntry()
+	model.minDown = newEntry()
 	model.minDown.SetText("5")
-	model.minUp = widget.NewEntry()
+	model.minUp = newEntry()
 	model.minUp.SetText("2")
-	model.earlyStop = widget.NewEntry()
+	model.earlyStop = newEntry()
 	model.earlyStop.SetText("0")
-	model.unlock = widget.NewEntry()
+	model.unlock = newEntry()
 	model.unlock.SetPlaceHolder("netflix,youtube,disney,openai,claude,tiktok 或 all")
-	model.unlockReq = widget.NewEntry()
+	model.unlockReq = newEntry()
 	model.unlockReq.SetPlaceHolder("例如 netflix,openai")
-	model.unlockTime = widget.NewEntry()
+	model.unlockTime = newEntry()
 	model.unlockTime.SetText("5s")
 	model.rename = widget.NewCheck("按地区和速度重命名节点", nil)
 	model.rename.SetChecked(true)
-	model.nameFormat = widget.NewEntry()
+	model.nameFormat = newEntry()
 	model.nameFormat.SetPlaceHolder("可选 Go 模板")
-	model.gistToken = widget.NewPasswordEntry()
-	model.gistAddr = widget.NewEntry()
+	model.gistToken = newPasswordEntry()
+	model.gistAddr = newEntry()
 	model.gistAddr.SetPlaceHolder("Gist URL 或 ID")
-	model.repoToken = widget.NewPasswordEntry()
-	model.repoAddr = widget.NewEntry()
+	model.repoToken = newPasswordEntry()
+	model.repoAddr = newEntry()
 	model.repoAddr.SetPlaceHolder("owner/repo 或仓库 URL")
-	model.repoFile = widget.NewEntry()
+	model.repoFile = newEntry()
 	model.repoFile.SetPlaceHolder("可选仓库文件路径")
-	model.repoBranch = widget.NewEntry()
+	model.repoBranch = newEntry()
 	model.repoBranch.SetPlaceHolder("可选，默认仓库分支")
 	model.status = widget.NewLabel("就绪")
 	model.progress = widget.NewProgressBarInfinite()
@@ -270,21 +313,37 @@ func (m *guiModel) content() fyne.CanvasObject {
 		),
 	)
 	leftScroll := container.NewScroll(container.NewPadded(settings))
+	// The split honours this minimum before handing space to the workspace, so
+	// the form and its buttons cannot overlap the results pane at small sizes.
+	leftScroll.SetMinSize(fyne.NewSize(settingsPaneMinWidth, settingsPaneMinHeight))
+	m.leftScroll = leftScroll
 	actions := container.NewPadded(container.NewGridWithColumns(2, startButton, stopButton))
 	left := container.NewBorder(nil, actions, nil, nil, leftScroll)
 
 	title := widget.NewLabelWithStyle("测速工作区", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	title.TextStyle = fyne.TextStyle{Bold: true}
 	statusRow := container.NewHBox(canvas.NewCircle(theme.PrimaryColor()), m.status)
-	header := container.NewVBox(container.NewPadded(container.NewBorder(nil, nil, title, statusRow, m.progress)))
-	results := container.NewStack(m.empty, container.NewScroll(m.table))
+	tableView := container.New(tableFitLayout{model: m}, m.table)
+	results := container.NewStack(m.empty, container.NewScroll(tableView))
 	logSection := container.NewBorder(
 		container.NewPadded(widget.NewLabelWithStyle("运行日志", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})),
 		nil, nil, nil, m.log,
 	)
-	workspace := container.NewVSplit(results, container.NewPadded(logSection))
-	workspace.SetOffset(0.68)
-	split := container.NewHSplit(left, container.NewBorder(header, nil, nil, nil, workspace))
+	m.logPanel = container.NewBorder(nil, nil, nil, nil, container.NewPadded(logSection))
+	m.logPanel.Hide()
+	m.logToggle = widget.NewButton("显示日志", func() {
+		if m.logPanel.Visible() {
+			m.logPanel.Hide()
+			m.logToggle.SetText("显示日志")
+		} else {
+			m.logPanel.Show()
+			m.logToggle.SetText("隐藏日志")
+		}
+	})
+	statusBar := container.NewBorder(nil, nil, nil, m.logToggle, container.NewPadded(container.NewBorder(nil, nil, title, statusRow, m.progress)))
+	workspace := container.NewVSplit(results, m.logPanel)
+	workspace.SetOffset(0.82)
+	split := container.NewHSplit(left, container.NewBorder(statusBar, nil, nil, nil, workspace))
 	split.SetOffset(0.36)
 	return split
 }
@@ -315,11 +374,17 @@ func (desktopTheme) Icon(name fyne.ThemeIconName) fyne.Resource {
 	return theme.DefaultTheme().Icon(name)
 }
 func (desktopTheme) Size(name fyne.ThemeSizeName) float32 {
+	if name == theme.SizeNamePadding {
+		return 2
+	}
+	if name == theme.SizeNameInnerPadding {
+		return 5
+	}
 	if name == theme.SizeNameHeadingText {
-		return 20
+		return 18
 	}
 	if name == theme.SizeNameSubHeadingText {
-		return 15
+		return 14
 	}
 	return theme.DefaultTheme().Size(name)
 }
@@ -476,17 +541,35 @@ func (m *guiModel) setTableColumns(columnCount int) {
 	if columnCount < 1 {
 		return
 	}
-	width := m.window.Canvas().Size().Width*0.5 - 38
-	if width < 450 {
-		width = 450
+	width := m.table.Size().Width - 18
+	if width <= 0 {
+		width = m.window.Canvas().Size().Width*0.5 - 18
 	}
-	indexWidth, nameWidth, typeWidth := float32(52), float32(158), float32(62)
+	m.applyTableColumnWidths(columnCount, width)
+}
+
+func (m *guiModel) setTableColumnsForWidth(width float32) {
+	m.applyTableColumnWidths(len(m.headers), width-18)
+}
+
+func (m *guiModel) applyTableColumnWidths(columnCount int, width float32) {
+	if columnCount < 1 {
+		return
+	}
+	if width < 260 {
+		width = 260
+	}
+	indexWidth, nameWidth, typeWidth := float32(52), float32(180), float32(74)
 	metricCount := columnCount - 3
-	metricWidth := float32(78)
+	metricWidth := float32(64)
 	if metricCount > 0 {
 		metricWidth = (width - indexWidth - nameWidth - typeWidth) / float32(metricCount)
-		if metricWidth < 68 {
-			metricWidth = 68
+		if metricWidth < 54 {
+			nameWidth = 132
+			metricWidth = (width - indexWidth - nameWidth - typeWidth) / float32(metricCount)
+		}
+		if metricWidth < 42 {
+			metricWidth = 42
 		}
 	}
 	for column := 0; column < columnCount; column++ {
