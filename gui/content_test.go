@@ -121,8 +121,20 @@ func TestBottomLogBarExpandsAndCollapsesDetails(t *testing.T) {
 	if model.logPanel.Visible() || !model.logToggle.Visible() {
 		t.Fatal("collapsed dock should show its bar and hide detailed logs")
 	}
-	if !strings.Contains(model.logToggle.Text, "运行日志") || !strings.Contains(model.logToggle.Text, "展开") {
-		t.Fatalf("collapsed bar label = %q, want log title and expand hint", model.logToggle.Text)
+	if model.logToggle.Text != logBarTitle || strings.Contains(model.logToggle.Text, "展开") || strings.Contains(model.logToggle.Text, "收起") {
+		t.Fatalf("collapsed bar label = %q, want %q without action text", model.logToggle.Text, logBarTitle)
+	}
+	if model.logToggle.Icon != triangleRightIcon || model.logToggle.IconPlacement != widget.ButtonIconLeadingText || model.logToggle.Alignment != widget.ButtonAlignLeading {
+		t.Fatal("collapsed bar does not show a left-aligned right-pointing triangle before its title")
+	}
+	toggleObjects := test.WidgetRenderer(model.logToggle).Objects()
+	if len(toggleObjects) < 4 {
+		t.Fatalf("log bar renderer has %d objects, want background, tap layer, label and icon", len(toggleObjects))
+	}
+	for _, object := range toggleObjects[2:] {
+		if difference := object.Position().Y + object.Size().Height/2 - model.logToggle.Size().Height/2; difference > 0.5 || difference < -0.5 {
+			t.Fatalf("log bar text or icon centre is off vertically by %.2f px", difference)
+		}
 	}
 	if model.logToggle.Size().Width < model.workspace.Size().Width*0.8 {
 		t.Fatalf("log bar width = %.1f, want a full-width dock inside %.1f workspace", model.logToggle.Size().Width, model.workspace.Size().Width)
@@ -136,7 +148,7 @@ func TestBottomLogBarExpandsAndCollapsesDetails(t *testing.T) {
 	model.logToggle.OnTapped()
 	togglePosition = driver.AbsolutePositionForObject(model.logToggle)
 	logPosition := driver.AbsolutePositionForObject(model.logPanel)
-	if !model.logPanel.Visible() || !model.logToggle.Visible() || !strings.Contains(model.logToggle.Text, "收起") {
+	if !model.logPanel.Visible() || !model.logToggle.Visible() || model.logToggle.Text != logBarTitle || model.logToggle.Icon != triangleUpIcon {
 		t.Fatalf("expanded state invalid: details=%v bar=%v label=%q", model.logPanel.Visible(), model.logToggle.Visible(), model.logToggle.Text)
 	}
 	if logPosition.Y+model.logPanel.Size().Height > togglePosition.Y+0.5 {
@@ -148,7 +160,7 @@ func TestBottomLogBarExpandsAndCollapsesDetails(t *testing.T) {
 
 	model.logToggle.OnTapped()
 	togglePosition = driver.AbsolutePositionForObject(model.logToggle)
-	if model.logPanel.Visible() || !model.logToggle.Visible() || !strings.Contains(model.logToggle.Text, "展开") {
+	if model.logPanel.Visible() || !model.logToggle.Visible() || model.logToggle.Text != logBarTitle || model.logToggle.Icon != triangleRightIcon {
 		t.Fatalf("collapsed state invalid: details=%v bar=%v label=%q", model.logPanel.Visible(), model.logToggle.Visible(), model.logToggle.Text)
 	}
 	if difference := togglePosition.Y - collapsedTogglePosition.Y; difference > 0.5 || difference < -0.5 {
@@ -175,6 +187,43 @@ func TestTableColumnNeedsFollowTheWidestCell(t *testing.T) {
 	}
 	if model.updateColumnNeeds([]string{"2.", "新加坡", "SS", "31ms", "5ms", "0.0%", "N/A"}) {
 		t.Fatal("shorter values unexpectedly enlarged a column")
+	}
+}
+
+func TestSettingsAccordionUsesRightAndDownTriangles(t *testing.T) {
+	model, _ := newTestModel(t)
+	items := model.sections.Items
+	if len(items) == 0 {
+		t.Fatal("settings accordion has no sections")
+	}
+	headers := func() []*widget.Button {
+		objects := test.WidgetRenderer(model.sections).Objects()
+		result := make([]*widget.Button, len(items))
+		for index := range items {
+			result[index] = objects[index].(*widget.Button)
+		}
+		return result
+	}
+	for index, header := range headers() {
+		if items[index].Open || header.Icon != triangleRightIcon {
+			t.Fatalf("section %d starts open=%v icon=%v, want closed with right-pointing triangle", index, items[index].Open, header.Icon)
+		}
+	}
+
+	model.sections.Open(0)
+	buttons := headers()
+	if !items[0].Open || !items[0].Detail.Visible() || buttons[0].Icon != triangleDownIcon {
+		t.Fatalf("opened section state invalid: open=%v detail=%v icon=%v", items[0].Open, items[0].Detail.Visible(), buttons[0].Icon)
+	}
+	for index := 1; index < len(buttons); index++ {
+		if buttons[index].Icon != triangleRightIcon {
+			t.Fatalf("closed section %d icon=%v, want right-pointing triangle", index, buttons[index].Icon)
+		}
+	}
+
+	model.sections.Close(0)
+	if buttons := headers(); items[0].Open || buttons[0].Icon != triangleRightIcon {
+		t.Fatalf("collapsed section icon=%v open=%v, want right-pointing triangle", buttons[0].Icon, items[0].Open)
 	}
 }
 

@@ -63,6 +63,7 @@ type guiModel struct {
 	log        *widget.Entry
 	table      *widget.Table
 	empty      *widget.Label
+	sections   *widget.Accordion
 	leftScroll *container.Scroll
 	workspace  *fyne.Container
 	logPanel   *fyne.Container
@@ -84,7 +85,32 @@ const (
 	settingsPaneMinWidth  = 320
 	settingsPaneMinHeight = 420
 	workspacePaneMinWidth = 600
+	logBarTitle           = "运行日志"
 )
+
+// Both arrows use the same triangle geometry. Only the rotation differs, so
+// the expanded and collapsed states keep identical size, weight and colour.
+var (
+	triangleRightIcon = theme.NewThemedResource(fyne.NewStaticResource("triangle-right.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M19 12L8 5V19Z"/></svg>`)))
+	triangleUpIcon    = theme.NewThemedResource(fyne.NewStaticResource("triangle-up.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M12 5L19 16H5Z"/></svg>`)))
+	triangleDownIcon  = theme.NewThemedResource(fyne.NewStaticResource("triangle-down.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M12 19L19 8H5Z"/></svg>`)))
+)
+
+// accordionTheme only changes the disclosure arrows. Fyne uses ArrowDropDown
+// for closed sections and ArrowDropUp for open sections; both are mapped to
+// the same triangle family as the log dock.
+type accordionTheme struct{ fyne.Theme }
+
+func (t accordionTheme) Icon(name fyne.ThemeIconName) fyne.Resource {
+	switch name {
+	case theme.IconNameArrowDropDown:
+		return triangleRightIcon
+	case theme.IconNameArrowDropUp:
+		return triangleDownIcon
+	default:
+		return t.Theme.Icon(name)
+	}
+}
 
 func (l tableFitLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 	return fyne.NewSize(0, 0)
@@ -422,37 +448,38 @@ func (m *guiModel) content() fyne.CanvasObject {
 		labelled("节点筛选正则", m.filter),
 		labelled("排除关键词", m.block),
 	)
+	m.sections = widget.NewAccordion(
+		widget.NewAccordionItem("筛选条件和提前停止", container.NewVBox(
+			labelled("最大延迟", m.maxLatency),
+			labelled("最大丢包率 %", m.maxLoss),
+			labelled("最低下载速度 MB/s", m.minDown),
+			labelled("最低上传速度 MB/s", m.minUp),
+			labelled("合格结果数量（0 不提前停止）", m.earlyStop),
+		)),
+		widget.NewAccordionItem("解锁检测", container.NewVBox(
+			labelled("检测平台", m.unlock),
+			labelled("必须完全解锁的平台", m.unlockReq),
+			labelled("解锁检测超时", m.unlockTime),
+		)),
+		widget.NewAccordionItem("测速目标和节点命名", container.NewVBox(
+			labelled("测速文件 URL", m.serverURL),
+			labelled("订阅 User-Agent", m.userAgent),
+			m.rename,
+			labelled("重命名模板", m.nameFormat),
+		)),
+		widget.NewAccordionItem("GitHub 上传", container.NewVBox(
+			labelled("Gist Token", m.gistToken),
+			labelled("Gist 地址", m.gistAddr),
+			labelled("仓库 Token", m.repoToken),
+			labelled("仓库地址", m.repoAddr),
+			labelled("仓库文件路径", m.repoFile),
+			labelled("仓库分支", m.repoBranch),
+		)),
+	)
 	settings := container.NewVBox(
 		card("运行配置", "选择 CLI、配置来源与基础测速参数", primary),
 		card("节点筛选", "可按名称筛选或排除节点", filters),
-		widget.NewAccordion(
-			widget.NewAccordionItem("筛选条件和提前停止", container.NewVBox(
-				labelled("最大延迟", m.maxLatency),
-				labelled("最大丢包率 %", m.maxLoss),
-				labelled("最低下载速度 MB/s", m.minDown),
-				labelled("最低上传速度 MB/s", m.minUp),
-				labelled("合格结果数量（0 不提前停止）", m.earlyStop),
-			)),
-			widget.NewAccordionItem("解锁检测", container.NewVBox(
-				labelled("检测平台", m.unlock),
-				labelled("必须完全解锁的平台", m.unlockReq),
-				labelled("解锁检测超时", m.unlockTime),
-			)),
-			widget.NewAccordionItem("测速目标和节点命名", container.NewVBox(
-				labelled("测速文件 URL", m.serverURL),
-				labelled("订阅 User-Agent", m.userAgent),
-				m.rename,
-				labelled("重命名模板", m.nameFormat),
-			)),
-			widget.NewAccordionItem("GitHub 上传", container.NewVBox(
-				labelled("Gist Token", m.gistToken),
-				labelled("Gist 地址", m.gistAddr),
-				labelled("仓库 Token", m.repoToken),
-				labelled("仓库地址", m.repoAddr),
-				labelled("仓库文件路径", m.repoFile),
-				labelled("仓库分支", m.repoBranch),
-			)),
-		),
+		container.NewThemeOverride(m.sections, accordionTheme{Theme: desktopTheme{}}),
 	)
 	leftScroll := container.NewScroll(container.NewPadded(settings))
 	// The split honours this minimum before handing space to the workspace, so
@@ -472,17 +499,18 @@ func (m *guiModel) content() fyne.CanvasObject {
 	results := container.NewStack(m.empty, container.NewScroll(tableView))
 	m.logPanel = container.NewPadded(m.log)
 	m.logPanel.Hide()
-	m.logToggle = widget.NewButtonWithIcon("运行日志  ▸ 展开", theme.ListIcon(), func() {
+	m.logToggle = widget.NewButtonWithIcon(logBarTitle, triangleRightIcon, func() {
 		if m.logPanel.Visible() {
 			m.logPanel.Hide()
-			m.logToggle.SetText("运行日志  ▸ 展开")
+			m.logToggle.SetIcon(triangleRightIcon)
 		} else {
 			m.logPanel.Show()
-			m.logToggle.SetText("运行日志  ▾ 收起")
+			m.logToggle.SetIcon(triangleUpIcon)
 		}
 		m.workspace.Refresh()
 	})
 	m.logToggle.Alignment = widget.ButtonAlignLeading
+	m.logToggle.IconPlacement = widget.ButtonIconLeadingText
 	statusBar := container.NewPadded(container.NewBorder(nil, nil, title, statusRow, m.progress))
 	contentArea := container.NewBorder(nil, m.logPanel, nil, nil, results)
 	m.workspace = container.NewBorder(statusBar, container.NewPadded(m.logToggle), nil, nil, contentArea)
