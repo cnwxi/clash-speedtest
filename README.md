@@ -38,6 +38,21 @@ rules:
 
 ## 使用方法
 
+### 桌面图形界面（Fyne）
+
+仓库新增了 `gui/` 桌面程序，使用 Fyne 原生桌面驱动，不依赖 WebView。它启动现有 `clash-speedtest` CLI 子进程，实时读取 TSV 结果并显示日志。CLI 可从 `PATH` 或 GUI 程序同目录自动查找，也可以在窗口中手动选择。
+
+```bash
+# 在仓库根目录运行
+go run ./gui
+
+# 构建当前操作系统的桌面程序
+go build -o clash-speedtest-gui ./gui
+```
+
+桌面构建依赖 Go 1.24+ 和 cgo。macOS 需要 Xcode Command Line Tools。Linux（Debian/Ubuntu）需要 `build-essential pkg-config libgl1-mesa-dev xorg-dev`。Windows 需要可通过 PATH 调用的 MinGW-w64 GCC。Fyne 桌面程序请在对应目标操作系统上构建。
+
+### CLI
 ```bash
 # 支持从源码安装，或从 Release 里下载由 Github Action 自动构建的二进制文件
 > go install github.com/faceair/clash-speedtest@latest
