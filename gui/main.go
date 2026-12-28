@@ -64,23 +64,26 @@ type guiModel struct {
 	table      *widget.Table
 	empty      *widget.Label
 	leftScroll *container.Scroll
+	workspace  *fyne.Container
 	logPanel   *fyne.Container
 	logToggle  *widget.Button
+	inputs     []*clippedInput
 
-	headers []string
-	rows    [][]string
-	cancel  context.CancelFunc
-	running bool
+	headers     []string
+	rows        [][]string
+	columnNeeds []float32
+	cancel      context.CancelFunc
+	running     bool
 }
 
 type tableFitLayout struct{ model *guiModel }
 
 const (
-	// The form content measures about 369 px wide. Leave a small margin for the
-	// scroll bar so the pane can still shrink on smaller displays without
-	// clipping fields or browse buttons.
-	settingsPaneMinWidth  = 384
+	// Keep enough room for the single-column form, its buttons and scroll bar,
+	// while reserving the larger share of narrow windows for results.
+	settingsPaneMinWidth  = 320
 	settingsPaneMinHeight = 420
+	workspacePaneMinWidth = 600
 )
 
 func (l tableFitLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
@@ -89,6 +92,27 @@ func (l tableFitLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 
 func (l tableFitLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	l.model.setTableColumnsForWidth(size.Width)
+	for _, object := range objects {
+		object.Move(fyne.NewPos(0, 0))
+		object.Resize(size)
+	}
+}
+
+// minimumWidthLayout gives the workspace a useful share of a narrow window.
+// The horizontal split then has to satisfy both panes before shrinking either.
+type minimumWidthLayout struct{ width float32 }
+
+func (l minimumWidthLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	minimum := fyne.NewSize(l.width, 0)
+	for _, object := range objects {
+		child := object.MinSize()
+		minimum.Width = fyne.Max(minimum.Width, child.Width)
+		minimum.Height = fyne.Max(minimum.Height, child.Height)
+	}
+	return minimum
+}
+
+func (l minimumWidthLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	for _, object := range objects {
 		object.Move(fyne.NewPos(0, 0))
 		object.Resize(size)
@@ -113,6 +137,110 @@ func newPasswordEntry() *widget.Entry {
 	return entry
 }
 
+// clippedInput lets an Entry fill the width chosen by its parent while keeping
+// the text inside that width. Without this boundary an unwrapped Entry reports
+// its complete contents as its minimum width, so a long path would push the
+// whole settings pane wider. As a Scrollable widget it clips painting and hit
+// testing, and forwards wheel events to the pane that owns the form.
+type clippedInput struct {
+	widget.BaseWidget
+	entry  *widget.Entry
+	parent *container.Scroll
+}
+
+func newClippedInput(entry *widget.Entry) *clippedInput {
+	input := &clippedInput{entry: entry}
+	input.ExtendBaseWidget(input)
+	previousChanged := entry.OnChanged
+	entry.OnChanged = func(text string) {
+		if previousChanged != nil {
+			previousChanged(text)
+		}
+		input.Refresh()
+	}
+	return input
+}
+
+func (c *clippedInput) CreateRenderer() fyne.WidgetRenderer {
+	r := &clippedInputRenderer{owner: c, entry: c.entry}
+	r.mask = canvas.NewRectangle(color.Transparent)
+	r.ellipsis = canvas.NewText("…", color.Black)
+	return r
+}
+
+func (c *clippedInput) Scrolled(event *fyne.ScrollEvent) {
+	if c.parent != nil {
+		c.parent.Scrolled(event)
+	}
+}
+
+type clippedInputRenderer struct {
+	owner    *clippedInput
+	entry    *widget.Entry
+	mask     *canvas.Rectangle
+	ellipsis *canvas.Text
+}
+
+func (r *clippedInputRenderer) Destroy() {}
+
+func (r *clippedInputRenderer) Layout(size fyne.Size) {
+	r.entry.Move(fyne.NewPos(0, 0))
+	r.entry.Resize(size)
+	r.updateOverflow(size)
+}
+
+func (r *clippedInputRenderer) MinSize() fyne.Size {
+	return fyne.NewSize(0, r.entry.MinSize().Height)
+}
+
+func (r *clippedInputRenderer) Objects() []fyne.CanvasObject {
+	return []fyne.CanvasObject{r.entry, r.mask, r.ellipsis}
+}
+
+func (r *clippedInputRenderer) Refresh() {
+	r.entry.Refresh()
+	r.updateOverflow(r.owner.Size())
+	r.mask.Refresh()
+	r.ellipsis.Refresh()
+}
+
+func (r *clippedInputRenderer) IsClip() bool { return true }
+
+// updateOverflow draws an ellipsis over the clipped tail of a long single-line
+// value. Password fields keep their normal masking and trailing reveal icon.
+func (r *clippedInputRenderer) updateOverflow(size fyne.Size) {
+	if r.entry.Password || r.entry.Text == "" || size.Width <= 0 || size.Height <= 0 {
+		r.mask.Hide()
+		r.ellipsis.Hide()
+		return
+	}
+	th := theme.CurrentForWidget(r.owner)
+	variant := fyne.CurrentApp().Settings().ThemeVariant()
+	padding := th.Size(theme.SizeNameInnerPadding)
+	border := th.Size(theme.SizeNameInputBorder)
+	style := r.entry.TextStyle
+	textSize := th.Size(theme.SizeNameText)
+	textWidth := fyne.MeasureText(r.entry.Text, textSize, style).Width
+	if textWidth+padding*2 <= size.Width {
+		r.mask.Hide()
+		r.ellipsis.Hide()
+		return
+	}
+
+	ellipsisSize := fyne.MeasureText("…", textSize, style)
+	maskWidth := ellipsisSize.Width + padding
+	r.mask.FillColor = th.Color(theme.ColorNameInputBackground, variant)
+	r.mask.Resize(fyne.NewSize(maskWidth, size.Height-border*2))
+	r.mask.Move(fyne.NewPos(size.Width-border-maskWidth, border))
+	r.mask.Show()
+	r.ellipsis.Color = th.Color(theme.ColorNameForeground, variant)
+	r.ellipsis.TextSize = textSize
+	r.ellipsis.TextStyle = style
+	r.ellipsis.Resize(ellipsisSize)
+	r.ellipsis.Move(fyne.NewPos(size.Width-border-padding-ellipsisSize.Width, (size.Height-ellipsisSize.Height)/2))
+	r.ellipsis.Show()
+}
+
 func main() {
 	// Fyne's Simplified Chinese catalogue is missing this Select placeholder.
 	if err := lang.AddTranslationsForLocale(json.RawMessage(`{"(Select one)":"请选择"}`), fyne.Locale("zh-Hans")); err != nil {
@@ -130,7 +258,7 @@ func main() {
 func newGUIModel(window fyne.Window) *guiModel {
 	model := &guiModel{window: window}
 	model.cliPath = newEntry()
-	model.cliPath.SetPlaceHolder("选择或填写 clash-speedtest 可执行文件路径")
+	model.cliPath.SetPlaceHolder("本地 clash-speedtest 可执行文件路径")
 	model.cliPath.SetText(findCLI())
 	model.config = newEntry()
 	model.config.SetPlaceHolder("本地 YAML 路径或 HTTP(S) 订阅地址")
@@ -200,6 +328,8 @@ func newGUIModel(window fyne.Window) *guiModel {
 		func(id widget.TableCellID, object fyne.CanvasObject) {
 			label := object.(*widget.Label)
 			label.TextStyle.Bold = id.Row == 0
+			label.Wrapping = fyne.TextWrapOff
+			label.Truncation = fyne.TextTruncateEllipsis
 			if id.Row == 0 {
 				if id.Col < len(model.headers) {
 					label.SetText(model.headers[id.Col])
@@ -255,13 +385,22 @@ func (m *guiModel) content() fyne.CanvasObject {
 		d.Show()
 	})
 
+	m.inputs = nil
+	inputFor := func(entry *widget.Entry) *clippedInput {
+		input := newClippedInput(entry)
+		m.inputs = append(m.inputs, input)
+		return input
+	}
 	labelled := func(text string, object fyne.CanvasObject) fyne.CanvasObject {
 		label := widget.NewLabel(text)
 		label.TextStyle = fyne.TextStyle{Bold: true}
+		if entry, ok := object.(*widget.Entry); ok {
+			object = inputFor(entry)
+		}
 		return container.NewVBox(label, object)
 	}
-	cliRow := container.NewBorder(nil, nil, nil, cliBrowse, m.cliPath)
-	configRow := container.NewBorder(nil, nil, nil, configBrowse, m.config)
+	cliRow := container.NewBorder(nil, nil, nil, cliBrowse, inputFor(m.cliPath))
+	configRow := container.NewBorder(nil, nil, nil, configBrowse, inputFor(m.config))
 	startButton := widget.NewButton("开始测速", m.start)
 	startButton.Importance = widget.HighImportance
 	stopButton := widget.NewButton("停止测速", m.stop)
@@ -272,9 +411,12 @@ func (m *guiModel) content() fyne.CanvasObject {
 		labelled("CLI 程序", cliRow),
 		labelled("配置文件或订阅地址", configRow),
 		labelled("结果配置文件（可选）", m.output),
-		container.NewGridWithColumns(2, labelled("测速模式", m.mode), labelled("超时", m.timeout)),
-		container.NewGridWithColumns(2, labelled("节点并发", m.parallel), labelled("连接并发", m.concurrent)),
-		container.NewGridWithColumns(2, labelled("下载大小 MB", m.download), labelled("上传大小 MB", m.upload)),
+		labelled("测速模式", m.mode),
+		labelled("超时", m.timeout),
+		labelled("节点并发", m.parallel),
+		labelled("连接并发", m.concurrent),
+		labelled("下载大小 MB", m.download),
+		labelled("上传大小 MB", m.upload),
 	)
 	filters := container.NewVBox(
 		labelled("节点筛选正则", m.filter),
@@ -317,6 +459,9 @@ func (m *guiModel) content() fyne.CanvasObject {
 	// the form and its buttons cannot overlap the results pane at small sizes.
 	leftScroll.SetMinSize(fyne.NewSize(settingsPaneMinWidth, settingsPaneMinHeight))
 	m.leftScroll = leftScroll
+	for _, input := range m.inputs {
+		input.parent = leftScroll
+	}
 	actions := container.NewPadded(container.NewGridWithColumns(2, startButton, stopButton))
 	left := container.NewBorder(nil, actions, nil, nil, leftScroll)
 
@@ -325,25 +470,24 @@ func (m *guiModel) content() fyne.CanvasObject {
 	statusRow := container.NewHBox(canvas.NewCircle(theme.PrimaryColor()), m.status)
 	tableView := container.New(tableFitLayout{model: m}, m.table)
 	results := container.NewStack(m.empty, container.NewScroll(tableView))
-	logSection := container.NewBorder(
-		container.NewPadded(widget.NewLabelWithStyle("运行日志", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})),
-		nil, nil, nil, m.log,
-	)
-	m.logPanel = container.NewBorder(nil, nil, nil, nil, container.NewPadded(logSection))
+	m.logPanel = container.NewPadded(m.log)
 	m.logPanel.Hide()
-	m.logToggle = widget.NewButton("显示日志", func() {
+	m.logToggle = widget.NewButtonWithIcon("运行日志  ▸ 展开", theme.ListIcon(), func() {
 		if m.logPanel.Visible() {
 			m.logPanel.Hide()
-			m.logToggle.SetText("显示日志")
+			m.logToggle.SetText("运行日志  ▸ 展开")
 		} else {
 			m.logPanel.Show()
-			m.logToggle.SetText("隐藏日志")
+			m.logToggle.SetText("运行日志  ▾ 收起")
 		}
+		m.workspace.Refresh()
 	})
-	statusBar := container.NewBorder(nil, nil, nil, m.logToggle, container.NewPadded(container.NewBorder(nil, nil, title, statusRow, m.progress)))
-	workspace := container.NewVSplit(results, m.logPanel)
-	workspace.SetOffset(0.82)
-	split := container.NewHSplit(left, container.NewBorder(statusBar, nil, nil, nil, workspace))
+	m.logToggle.Alignment = widget.ButtonAlignLeading
+	statusBar := container.NewPadded(container.NewBorder(nil, nil, title, statusRow, m.progress))
+	contentArea := container.NewBorder(nil, m.logPanel, nil, nil, results)
+	m.workspace = container.NewBorder(statusBar, container.NewPadded(m.logToggle), nil, nil, contentArea)
+	right := container.New(minimumWidthLayout{width: workspacePaneMinWidth}, m.workspace)
+	split := container.NewHSplit(left, right)
 	split.SetOffset(0.36)
 	return split
 }
@@ -351,6 +495,14 @@ func (m *guiModel) content() fyne.CanvasObject {
 type desktopTheme struct{}
 
 func (desktopTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	// The log view is read-only and Fyne renders disabled Entries with the
+	// disabled colour. Keep that text as legible as normal foreground text.
+	if name == theme.ColorNameDisabled {
+		if variant == theme.VariantDark {
+			return theme.DarkTheme().Color(theme.ColorNameForeground, variant)
+		}
+		return colorNRGBA(0x35, 0x46, 0x4f, 0xff)
+	}
 	if variant == theme.VariantDark {
 		return theme.DarkTheme().Color(name, variant)
 	}
@@ -496,6 +648,7 @@ func (m *guiModel) run(ctx context.Context, cliPath string, args []string) {
 		err := scanTSV(stdout, func(header []string) {
 			fyne.Do(func() {
 				m.headers = header
+				m.resetColumnNeeds(header)
 				m.setTableColumns(len(header))
 				m.empty.Hide()
 				m.table.Show()
@@ -505,6 +658,11 @@ func (m *guiModel) run(ctx context.Context, cliPath string, args []string) {
 			copyRow := append([]string(nil), row...)
 			fyne.Do(func() {
 				m.rows = append(m.rows, copyRow)
+				if m.updateColumnNeeds(copyRow) {
+					if width := m.table.Size().Width - 18; width > 0 {
+						m.applyTableColumnWidths(len(m.headers), width)
+					}
+				}
 				m.status.SetText(fmt.Sprintf("已收到 %d 条测速结果", len(m.rows)))
 				m.table.Refresh()
 			})
@@ -556,34 +714,157 @@ func (m *guiModel) applyTableColumnWidths(columnCount int, width float32) {
 	if columnCount < 1 {
 		return
 	}
-	if width < 260 {
-		width = 260
-	}
-	indexWidth, nameWidth, typeWidth := float32(52), float32(180), float32(74)
-	metricCount := columnCount - 3
-	metricWidth := float32(64)
-	if metricCount > 0 {
-		metricWidth = (width - indexWidth - nameWidth - typeWidth) / float32(metricCount)
-		if metricWidth < 54 {
-			nameWidth = 132
-			metricWidth = (width - indexWidth - nameWidth - typeWidth) / float32(metricCount)
-		}
-		if metricWidth < 42 {
-			metricWidth = 42
-		}
-	}
-	for column := 0; column < columnCount; column++ {
-		columnWidth := metricWidth
-		switch column {
-		case 0:
-			columnWidth = indexWidth
-		case 1:
-			columnWidth = nameWidth
-		case 2:
-			columnWidth = typeWidth
-		}
+	for column, columnWidth := range tableColumnWidths(columnCount, width, m.columnNeeds) {
 		m.table.SetColumnWidth(column, columnWidth)
 	}
+}
+
+type tableColumnStyle struct {
+	minimum float32
+	maximum float32
+	// grow controls how quickly spare width is taken away from a column when
+	// its complete contents do not fit. expand controls where extra space goes.
+	grow   float32
+	expand float32
+}
+
+func styleForTableColumn(column int) tableColumnStyle {
+	switch column {
+	case 0: // sequence number
+		return tableColumnStyle{minimum: 48, maximum: 70}
+	case 1: // node name
+		return tableColumnStyle{minimum: 104, maximum: 320, grow: 2, expand: 1}
+	case 2: // proxy type
+		return tableColumnStyle{minimum: 68, maximum: 150, grow: 0.8, expand: 0.4}
+	case 3: // latency
+		return tableColumnStyle{minimum: 60, maximum: 110, grow: 0.35, expand: 0.1}
+	case 4: // jitter
+		return tableColumnStyle{minimum: 58, maximum: 110, grow: 0.35, expand: 0.1}
+	case 5: // packet loss
+		return tableColumnStyle{minimum: 64, maximum: 110, grow: 0.35, expand: 0.1}
+	case 6, 7: // download and upload speed, including long error messages
+		return tableColumnStyle{minimum: 96, maximum: 520, grow: 1.2, expand: 2}
+	default: // unlock summary or additional CLI columns
+		return tableColumnStyle{minimum: 100, maximum: 340, grow: 1, expand: 1.2}
+	}
+}
+
+// tableColumnWidths distributes the available row width using both column role
+// and the widest value seen in that column. Normal values stay compact so a
+// speed column can use the saved room for a long download error.
+func tableColumnWidths(columnCount int, available float32, needs []float32) []float32 {
+	if columnCount < 1 {
+		return nil
+	}
+	styles := make([]tableColumnStyle, columnCount)
+	widths := make([]float32, columnCount)
+	desired := make([]float32, columnCount)
+	var minimumTotal float32
+	for column := range styles {
+		style := styleForTableColumn(column)
+		styles[column] = style
+		widths[column] = style.minimum
+		minimumTotal += style.minimum
+		need := style.minimum
+		if column < len(needs) {
+			need = fyne.Max(need, needs[column])
+		}
+		desired[column] = fyne.Min(style.maximum, need)
+	}
+	if available <= minimumTotal {
+		return widths
+	}
+
+	remaining := available - minimumTotal
+	var desiredTotal float32
+	for _, width := range desired {
+		desiredTotal += width
+	}
+	if desiredTotal > available {
+		// Every column keeps its readable minimum. Remaining space follows the
+		// size of each column's unmet content, so long errors receive the most.
+		distributeTableWidth(widths, desired, remaining, func(column int) float32 {
+			return styles[column].grow
+		})
+		return widths
+	}
+
+	copy(widths, desired)
+	remaining = available - desiredTotal
+	if remaining <= 0 {
+		return widths
+	}
+	limits := make([]float32, columnCount)
+	for column, style := range styles {
+		limits[column] = style.maximum
+	}
+	distributeTableWidth(widths, limits, remaining, func(column int) float32 {
+		return styles[column].expand
+	})
+	return widths
+}
+
+func distributeTableWidth(widths, limits []float32, amount float32, weight func(int) float32) {
+	for pass := 0; pass < len(widths)+1 && amount > 0.001; pass++ {
+		var totalWeight float32
+		for column := range widths {
+			if widths[column] < limits[column] {
+				totalWeight += weight(column)
+			}
+		}
+		if totalWeight == 0 {
+			return
+		}
+		var distributed float32
+		for column := range widths {
+			columnWeight := weight(column)
+			room := limits[column] - widths[column]
+			if columnWeight == 0 || room <= 0 {
+				continue
+			}
+			grow := amount * columnWeight / totalWeight
+			if grow > room {
+				grow = room
+			}
+			widths[column] += grow
+			distributed += grow
+		}
+		if distributed <= 0.001 {
+			return
+		}
+		amount -= distributed
+	}
+}
+
+const tableCellPadding = float32(20)
+
+func tableTextNeed(text string, bold bool) float32 {
+	if text == "" {
+		return 0
+	}
+	return fyne.MeasureText(text, theme.TextSize(), fyne.TextStyle{Bold: bold}).Width + tableCellPadding
+}
+
+func (m *guiModel) resetColumnNeeds(headers []string) {
+	m.columnNeeds = make([]float32, len(headers))
+	for column, header := range headers {
+		m.columnNeeds[column] = tableTextNeed(header, true)
+	}
+}
+
+func (m *guiModel) updateColumnNeeds(row []string) bool {
+	changed := false
+	if len(m.columnNeeds) < len(row) {
+		m.columnNeeds = append(m.columnNeeds, make([]float32, len(row)-len(m.columnNeeds))...)
+		changed = true
+	}
+	for column, text := range row {
+		if need := tableTextNeed(text, false); need > m.columnNeeds[column] {
+			m.columnNeeds[column] = need
+			changed = true
+		}
+	}
+	return changed
 }
 
 func (m *guiModel) appendLog(line string) {
