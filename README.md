@@ -6,7 +6,7 @@ Features:
 1. 无需额外的配置，直接将 Clash/Mihomo 配置本地文件路径或者订阅地址作为参数传入即可
 2. 支持 Proxies 和 Proxy Provider 中定义的全部类型代理节点，兼容性跟 Mihomo 一致
 3. 不依赖额外的 Clash/Mihomo 进程实例，单一工具即可完成测试
-4. 代码简单而且开源，不发布构建好的二进制文件，保证你的节点安全
+4. 代码简单且开源可审计，也可从 GitHub Releases 获取自动构建的 CLI 与桌面版
 5. 支持读取配置中的 `dns` 段（包括 `nameserver` / `nameserver-policy` / `proxy-server-nameserver` / `proxy-server-nameserver-policy` / `direct-nameserver` / `fallback` / `hosts` 等），测速时按配置解析节点服务器域名；DNS 解析直接复用 mihomo 内核配置解析，随内核升级自动兼容
 
 <img width="1346" height="682" alt="Image" src="https://github.com/user-attachments/assets/9fea1d47-251f-4c49-b059-05b5962d4e72" />
@@ -40,7 +40,7 @@ rules:
 
 ### 桌面图形界面（Fyne）
 
-仓库新增了 `gui/` 桌面程序，使用 Fyne 原生桌面驱动，不依赖 WebView。它启动现有 `clash-speedtest` CLI 子进程，实时读取 TSV 结果并显示日志。CLI 可从 `PATH` 或 GUI 程序同目录自动查找，也可以在窗口中手动选择。
+仓库新增了 `gui/` 桌面程序，使用 Fyne 原生桌面驱动，不依赖 WebView。它启动现有 `clash-speedtest` CLI 子进程，实时读取 TSV 结果并显示日志。GUI 会优先使用与自身同目录的 CLI，再回退到 `PATH`，也可以在窗口中手动选择。推送版本标签后，GitHub Actions 会同时发布 CLI 和把配对 CLI 一并打包的 GUI 压缩包；macOS 产物是 Intel/Apple Silicon 通用应用包。
 
 ```bash
 # 在仓库根目录运行

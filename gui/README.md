@@ -27,6 +27,22 @@ go run .\gui
 go build -o clash-speedtest-gui.exe .\gui
 ```
 
-The GUI finds `clash-speedtest` on `PATH` or beside the GUI executable. It also has a file picker for choosing the CLI manually. The CLI is intentionally kept as a separate executable and must be installed or distributed beside the GUI.
+The GUI first looks for `clash-speedtest` beside the GUI executable, then on `PATH`. It also has a file picker for choosing the CLI manually. The CLI is intentionally kept as a separate executable and is packaged beside the GUI in release archives.
+
+## Automated release archives
+
+Pushing a version tag runs `.github/workflows/release.yml`. GoReleaser publishes the CLI archives, then the GUI job builds on Linux, Windows and macOS and uploads a bundle containing both programs:
+
+- `clash-speedtest-gui_<version>_linux_amd64.tar.gz`
+- `clash-speedtest-gui_<version>_windows_amd64.tar.gz`
+- `clash-speedtest-gui_<version>_darwin_universal.tar.gz`
+
+The Linux and Windows archives contain `clash-speedtest` and `clash-speedtest-gui` side by side, so the GUI finds its matching CLI automatically. The macOS archive contains a universal (Intel and Apple Silicon) `Clash SpeedTest.app`; both executables live in `Contents/MacOS`. The app is ad-hoc signed by the workflow but is not notarized with an Apple Developer ID, so Gatekeeper may require the standard right-click → Open confirmation on first launch.
+
+The same packages can be produced locally on the target OS:
+
+```sh
+bash scripts/package-gui-release.sh v1.2.3 dist
+```
 
 GitHub upload tokens are passed to the CLI as command-line arguments because that is the CLI's current interface. The GUI masks them in its fields, but operating-system process inspection may still expose them while a run is active.

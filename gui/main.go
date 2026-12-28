@@ -930,18 +930,25 @@ func (m *guiModel) stop() {
 }
 
 func findCLI() string {
+	executable, _ := os.Executable()
+	return locateCLI(executable, exec.LookPath)
+}
+
+func locateCLI(executable string, lookPath func(string) (string, error)) string {
 	name := "clash-speedtest"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	if path, err := exec.LookPath(name); err == nil {
-		return path
-	}
-	if executable, err := os.Executable(); err == nil {
+	// A packaged GUI ships with its matching CLI. Prefer that sibling before
+	// consulting PATH so an older system-wide installation cannot be picked up.
+	if executable != "" {
 		candidate := filepath.Join(filepath.Dir(executable), name)
-		if _, err := os.Stat(candidate); err == nil {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate
 		}
+	}
+	if path, err := lookPath(name); err == nil {
+		return path
 	}
 	return ""
 }
